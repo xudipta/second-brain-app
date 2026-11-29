@@ -15,7 +15,7 @@ module.exports = { name: 'Compatibility: old vaults and old backups, new backup 
     if (pass != null) { await p.waitForSelector('.modal'); await p.fill('.modal input', pass); await p.click('.modal button[type=submit]'); }
     await p.waitForSelector('#toast.show, #toast:not(:empty)'); await p.waitForTimeout(200); return p.textContent('#toast');
   };
-  const counts = (p) => p.evaluate(() => ({ e: Vault.state.entries.length, t: Vault.state.tasks.length, h: Vault.state.habits.length, l: Vault.state.habitLogs.length, m: Vault.state.meals.length }));
+  const counts = (p) => p.evaluate(() => ({ e: Vault.state.entries.length, t: Vault.state.tasks.length, h: Vault.state.habits.length, l: Vault.state.habitLogs.length, m: Vault.state.meals.length, md: Vault.state.medicines.length, ml: Vault.state.medLogs.length }));
 
   // ===== A. a backup made by the release before habits (plain) =====
   let { ctx, p } = await fresh();
@@ -56,16 +56,17 @@ module.exports = { name: 'Compatibility: old vaults and old backups, new backup 
 
   // ===== D. a vault saved by the release before habits opens and upgrades (device key) =====
   ({ ctx, p } = await fresh());
-  await p.evaluate(() => { const s = Vault.state; s.entries.push({ id: 'old1', created: 1, type: 'idea', date: '2026-11-05', title: 'Old idea', source: '', duration: '', tags: [], qa: [{ q: 'q', a: 'kept' }] }); delete s.habits; delete s.habitLogs; delete s.meals; delete s.tasks; Vault.touch(0); });
+  await p.evaluate(() => { const s = Vault.state; s.entries.push({ id: 'old1', created: 1, type: 'idea', date: '2026-11-05', title: 'Old idea', source: '', duration: '', tags: [], qa: [{ q: 'q', a: 'kept' }] }); delete s.habits; delete s.habitLogs; delete s.meals; delete s.tasks; delete s.medicines; delete s.medLogs; Vault.touch(0); });
   await p.waitForTimeout(300); await p.reload(); await p.waitForSelector('.page-title');
-  c = await counts(p); ok(c.e === 1 && c.h === 0 && c.l === 0 && c.m === 0 && c.t === 0, `vault without the new lists opens, lists are filled in: ${JSON.stringify(c)}`);
+  c = await counts(p); ok(c.e === 1 && c.h === 0 && c.l === 0 && c.m === 0 && c.t === 0 && c.md === 0 && c.ml === 0, `vault without the new lists opens, lists are filled in: ${JSON.stringify(c)}`);
+  await p.goto(U + '#/medicines'); await p.waitForSelector('text=No medicines yet'); ok(true, 'the Medicines page opens on an upgraded vault');
   await p.evaluate(() => { Vault.state.meals.push(Tracking.makeMeal({ date: '2026-11-09', slot: 'lunch', levels: { protein: 2 } }, 1)); Vault.touch(0); }); await p.waitForTimeout(300); await p.reload(); await p.waitForSelector('.page-title');
   c = await counts(p); ok(c.e === 1 && c.m === 1, `saves and reloads with the new lists: ${JSON.stringify(c)}`);
   await ctx.close();
 
   // ===== E. the same under a passphrase lock =====
   ({ ctx, p } = await fresh());
-  await p.evaluate(async () => { Vault.state.entries.push({ id: 'old2', created: 1, type: 'idea', date: '2026-11-05', title: 'Old idea', source: '', duration: '', tags: [], qa: [{ q: 'q', a: 'kept' }] }); await Vault.toPassphrase('lock phrase 1'); delete Vault.state.habits; delete Vault.state.habitLogs; delete Vault.state.meals; delete Vault.state.tasks; Vault.touch(0); await Vault.flush(); });
+  await p.evaluate(async () => { Vault.state.entries.push({ id: 'old2', created: 1, type: 'idea', date: '2026-11-05', title: 'Old idea', source: '', duration: '', tags: [], qa: [{ q: 'q', a: 'kept' }] }); await Vault.toPassphrase('lock phrase 1'); delete Vault.state.habits; delete Vault.state.habitLogs; delete Vault.state.meals; delete Vault.state.tasks; delete Vault.state.medicines; delete Vault.state.medLogs; Vault.touch(0); await Vault.flush(); });
   await p.reload(); await p.waitForSelector('text=Enter your passphrase');
   await p.fill('input[type=password]', 'lock phrase 1'); await p.click('button[type=submit]'); await p.waitForSelector('.page-title');
   c = await counts(p); ok(c.e === 1 && c.h === 0 && c.m === 0, `passphrase vault without the new lists unlocks: ${JSON.stringify(c)}`);

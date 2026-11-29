@@ -130,7 +130,10 @@ window.SOURCES_TRACKER = {
     'No streaks, by design: a streak punishes a miss, and the source above says one miss matters little. An optional weekly goal is shown only in Review.',
     'Morning is before 12:00, afternoon 12:00 to 16:59, evening from 17:00, in your device\'s time. These cut-offs are the app\'s choice.',
     'The plate is rough portions (None, Some, Half, Most) that you choose for Protein, Veg, Carbs and Other. It is not nutrition facts: no calories, macros, targets or advice, and no source is claimed for what a good plate is.',
-    'Averages count only days with a logged meal. Days with none are left out, not counted as zero.'
+    'Averages count only days with a logged meal. Days with none are left out, not counted as zero.',
+    'Medicines are a record of what a doctor prescribed, not advice, and no source is claimed for any dose or schedule. The app suggests nothing and has no drug information.',
+    'A missed dose stays "still to take" until the next dose is due, for at most 14 days, and is then counted as missed. This window is the app\'s own choice, not medical guidance: follow what your doctor or pharmacist told you about a missed dose.',
+    'The supply count only subtracts the tablets per dose that you entered. It is an estimate of when you may run out, so check the real packet.'
   ]
 };
 

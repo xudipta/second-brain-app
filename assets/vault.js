@@ -23,8 +23,8 @@
   const V = { state: null, onError: () => {} };
 
   // Everything the app keeps. A vault saved by an older release may lack some keys; they are filled in as empty lists.
-  const LISTS = ['entries', 'tasks', 'habits', 'habitLogs', 'meals'];
-  const blank = () => ({ entries: [], draft: null, tasks: [], habits: [], habitLogs: [], meals: [] });
+  const LISTS = ['entries', 'tasks', 'habits', 'habitLogs', 'meals', 'medicines', 'medLogs'];
+  const blank = () => ({ entries: [], draft: null, tasks: [], habits: [], habitLogs: [], meals: [], medicines: [], medLogs: [] });
   const complete = (state) => { const s = state && typeof state === 'object' ? state : {}; LISTS.forEach((k) => { if (!Array.isArray(s[k])) s[k] = []; }); if (!('draft' in s)) s.draft = null; return s; };
 
   // ---- encoding ----
@@ -186,7 +186,7 @@
     if (mode === 'pass') return JSON.stringify(passEnvelope(await seal(key, data), { kind: 'backup' }), null, 2);
     return JSON.stringify(data, null, 2);
   };
-  // The lists a backup carries; any that an older backup lacks (tasks, habits, meals) come back empty.
+  // The lists a backup carries; any that an older backup lacks (tasks, habits, meals, medicines) come back empty.
   const lists = (d) => { const o = {}; LISTS.forEach((k) => { o[k] = d && Array.isArray(d[k]) ? d[k] : []; }); return o; };
   V.parseBackup = (text) => {
     const data = JSON.parse(text);

@@ -435,3 +435,39 @@ a.drow:hover .d { color: var(--accent); }
 .drow .skip { color: var(--ink-3); font-style: italic; }
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+/* ---- medicines ---- */
+.field select, .phline select { display: block; width: 100%; height: 44px; margin-top: .35rem; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--field); color: var(--ink); font: inherit; font-weight: 400; }
+.field select:focus, .phline select:focus, .phline input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+.phline { display: flex; align-items: center; gap: .6rem; margin-top: .7rem; }
+.phline select { width: auto; margin-top: 0; }
+.phline input[type=number] { width: 5rem; height: 44px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--field); color: var(--ink); font: inherit; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.two .field { min-width: 0; }
+.phase { border: 1px solid var(--line-strong); border-radius: 10px; padding: .3rem .9rem .9rem; margin: 1rem 0 0; min-width: 0; }
+.phase legend { font-weight: 600; font-size: .86rem; padding: 0 .35rem; }
+.phase .chipset { margin-top: .7rem; }
+.phase > .btn { margin-top: .7rem; }
+.check { display: flex; align-items: center; gap: .55rem; margin-top: .8rem; font-size: .9rem; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.hint-s { display: block; color: var(--ink-3); font-size: .78rem; margin-top: .3rem; }
+.summary { margin-top: .9rem; font-weight: 550; color: var(--ink); }
+.mrow.stack { flex-wrap: wrap; }
+.mrow .macts { display: flex; flex-wrap: wrap; gap: .4rem; width: 100%; padding: .1rem 0 .55rem; }
+.mrow .txt .dose { font-weight: 400; color: var(--ink-3); }
+.mrow .txt small { display: block; }
+small.low { color: var(--ink); font-weight: 600; }
+.habit .name small { display: block; }
+.habit.idle .name b { color: var(--ink-2); font-weight: 450; }
+.cb.off { background: transparent; border: 1.6px dashed var(--line-strong); cursor: default; }
+.cb.off::after { display: none; }
+.lateline .link-btn { font-size: inherit; padding: 0 .1rem; }
+.cal .d .ic { width: 15px; height: 15px; }
+.cal .d.taken { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 600; }
+.cal .d.skipped { border-style: dashed; color: var(--ink-2); }
+.cal .d.missed { border-color: var(--line-strong); color: var(--ink-2); }
+.cal .d.due { color: var(--ink); border-color: var(--ink-3); }
+.cal .d.none { color: var(--ink-3); }
+.plain { list-style: none; margin: 0; padding: 0; }
+.plain li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.plain small { color: var(--ink-3); }
