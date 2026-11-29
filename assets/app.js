@@ -38,7 +38,10 @@
     review: '<path d="M5 20V11M12 20V5M19 20v-6"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3M12 15v2"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
-    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    minus: '<path d="M6 12h12"/>',
+    dot: '<circle cx="12" cy="12" r="3"/>',
+    pill: '<path d="M10.5 20.5a4.95 4.95 0 0 1-7-7l9-9a4.95 4.95 0 0 1 7 7z"/><path d="M8.5 8.5l7 7"/>'
   };
   function svg(name) {
     const t = document.createElement('template');
@@ -276,6 +279,7 @@
         h('div', { class: 'grow' }, h('strong', null, 'Install Second Brain'), h('span', { class: 'sub' }, 'Open it like an app, even offline.')),
         h('button', { class: 'btn sm', onclick: askInstall }, 'Install'),
         h('button', { class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => { try { sessionStorage.setItem('sb.noinstall', '1'); } catch (e) { /* ignore */ } todayView(); } }, svg('close'))) : null,
+      medicinesSection(t0),
       habitsSection(t0),
       mealsSection(t0),
       v.carried.length ? [h('div', { class: 'section' }, h('h2', null, 'Carried over'), h('span', { class: 'count-chip' }, v.carried.length)), list(v.carried)] : null,
@@ -750,11 +754,314 @@
   }
   const total0 = (v) => v.done.length + v.carried.length + v.planned.length;
 
+  // ====================== MEDICINES ======================
+  // A record of what a doctor prescribed (see assets/medicines.js). The app never suggests a dose or a drug.
+  const Md = window.Medicines;
+  const getMeds = () => { if (!V.state) return []; return V.state.medicines || (V.state.medicines = []); };
+  const getMedLogs = () => { if (!V.state) return []; return V.state.medLogs || (V.state.medLogs = []); };
+  const medById = (id) => getMeds().find((x) => x.id === id) || null;
+  const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const clock = (t) => { try { const [hh, mm] = t.split(':').map(Number); return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(2000, 0, 1, hh, mm)); } catch (e) { return t; } };
+  const doseLine = (m) => [m.dose, Md.whenLabel(m)].filter(Boolean).join(' · ');
+  const tablets = (n) => `${n} ${n === 1 ? 'tablet' : 'tablets'}`;
+  const supplyText = (sp) => (!sp ? '' : sp.out ? 'Out of tablets' : sp.covers ? `${tablets(sp.left)} left, enough for the whole course` : sp.lastDate && sp.lastDate > today() ? `${tablets(sp.left)} left, enough until ${longDay(sp.lastDate)}` : sp.doses ? `${tablets(sp.left)} left, enough for the dose due now` : `${tablets(sp.left)} left`);
+  const progressLine = (m, t0) => {
+    const g = Md.progress(m, t0);
+    if (g.state === 'notstarted') return `Starts ${longDay(g.startDate)}`;
+    if (g.state === 'finished') return `Course finished ${longDay(g.endDate)}`;
+    const where = g.of ? `Dose ${g.dose} of ${g.of}` : `Dose ${g.dose}`;
+    return g.following ? `${where}, then ${Md.describePhase(g.following)}` : where;
+  };
+
+  // One tap on the checkbox logs the dose as taken now, with the time. Tapping a taken dose undoes it. Undo is always offered.
+  function takeDose(m, date, afterKey) {
+    const t0 = today(), state = V.state, prev = Md.findLog(getMedLogs(), m.id, date), prevCopy = prev ? Object.assign({}, prev) : null, id = m.id;
+    if (prev && prev.status === 'taken') {
+      const removed = Md.unlog(state, m, date); saveTracking(); redrawToday(afterKey);
+      toast(`${m.name} unmarked.`, { label: 'Undo', run: () => { const mm = medById(id); if (mm) { Md.restoreLog(V.state, mm, removed); saveTracking(); route(); } } });
+      return;
+    }
+    const time = nowTime();
+    Md.take(state, m, date, { time, takenDate: t0 }, Date.now()); saveTracking(); redrawToday(afterKey);
+    toast(`${m.name} taken at ${clock(time)}.`, { label: 'Undo', run: () => { const mm = medById(id); if (mm) { Md.unlog(V.state, mm, date); if (prevCopy) Md.restoreLog(V.state, mm, prevCopy); saveTracking(); route(); } } });
+  }
+  function skipDose(m, date, afterKey) {
+    const id = m.id; Md.skip(V.state, m, date, {}, Date.now()); saveTracking(); redrawToday(afterKey);
+    toast(`${m.name} skipped.`, { label: 'Undo', run: () => { const mm = medById(id); if (mm) { Md.unlog(V.state, mm, date); saveTracking(); route(); } } });
+  }
+
+  function medicineRow(m, st, t0, logs) {
+    const cbKey = `med-cb-${m.id}`, chipKey = `med-chip-${m.id}`, due = st.dose || st.late, log = st.log, sp = Md.supply(m, logs, t0);
+    const low = sp && (sp.low || sp.out) ? h('small', { class: 'low' }, sp.out ? 'Out of tablets' : `Running low: ${tablets(sp.left)} left`) : null;
+    if (!due && !log) { // nothing to do today: a quiet line with the next date
+      const nextText = st.next ? `${st.started ? 'Next' : 'Starts'} ${shortDay(st.next.date)}` : 'Course finished';
+      return h('div', { class: 'habit medrow idle' }, h('span', { class: 'cb off', 'aria-hidden': 'true' }),
+        h('div', { class: 'name' }, h('b', null, m.name), h('small', null, `${nextText} · ${Md.whenLabel(m)}`), low));
+    }
+    const taken = !!log && log.status === 'taken', date = due ? due.date : t0;
+    const chip = log
+      ? h('button', { class: 'when-chip', type: 'button', 'data-focus-key': chipKey, 'aria-label': `${m.name}, ${taken ? 'taken' + (log.time ? ' at ' + clock(log.time) : '') : 'skipped'}. Change or remove`,
+        onclick: () => doseSheet(m, t0, () => redrawToday(chipKey)) }, taken ? [ic('check'), log.time ? `Taken ${clock(log.time)}` : 'Taken'] : 'Skipped')
+      : null;
+    const sub = due && st.late ? h('small', { class: 'lateline' }, `Due since ${shortDay(st.late.date)} · `, h('button', { type: 'button', class: 'link-btn', 'data-focus-key': `med-skip-${m.id}`, 'aria-label': `Skip the dose of ${m.name} due ${shortDay(st.late.date)}`, onclick: () => skipDose(m, st.late.date, cbKey) }, 'Skip'))
+      : h('small', null, doseLine(m));
+    return h('div', { class: 'habit medrow' },
+      h('button', { class: 'cb', type: 'button', role: 'checkbox', 'aria-checked': String(taken), 'aria-label': `${taken ? 'Mark not taken' : 'Mark taken'}: ${m.name}${m.dose ? ', ' + m.dose : ''}${st.late && !log ? ', due ' + shortDay(st.late.date) : ''}`, 'data-focus-key': cbKey, onclick: () => takeDose(m, date, cbKey) }, svg('check')),
+      h('div', { class: 'name' }, h('b', null, m.name), chip || sub, low));
+  }
+
+  // The Medicines section on Today. It only appears once there is a medicine, so a new install stays quiet.
+  function medicinesSection(t0) {
+    const logs = getMedLogs();
+    const rows = Md.activeMedicines(getMeds()).map((m) => ({ m, st: Md.dueState(m, logs, t0) })).filter(({ m, st }) => st.dose || st.late || st.log || !Md.finished(m, t0));
+    if (!rows.length) return null;
+    const dueCount = rows.filter(({ st }) => st.dose || st.late).length;
+    return [
+      h('div', { class: 'section' }, h('h2', null, 'Medicines'), dueCount ? h('span', { class: 'count-chip' }, `${dueCount} due`) : null,
+        h('a', { class: 'push link-btn', href: '#/medicines', 'data-focus-key': 'meds-edit' }, 'Edit')),
+      rows.map(({ m, st }) => medicineRow(m, st, t0, logs))
+    ];
+  }
+
+  // One dose on one due day: when it was taken, a note, skip it, or remove the log. Used from Today and from Review's calendar.
+  function doseSheet(m, date, after) {
+    const t0 = today(), existing = Md.findLog(getMedLogs(), m.id, date), id = m.id;
+    const takenOn = existing && existing.takenDate ? existing.takenDate : date === t0 ? t0 : date;
+    const time = h('input', { type: 'time', value: existing && existing.time ? existing.time : date === t0 ? nowTime() : m.remindAt, 'aria-describedby': 'dose-msg' });
+    const on = h('input', { type: 'date', value: takenOn, min: date, max: t0, 'aria-describedby': 'dose-msg' });
+    const note = h('textarea', { maxlength: 1000, placeholder: 'Optional', rows: 2 }, existing ? existing.note : '');
+    const err = h('div', { class: 'form-msg err', id: 'dose-msg', role: 'alert' }, '');
+    return openSheet(`${m.name}, ${dayLabel(date)}`, (close) => {
+      const finish = () => { saveTracking(); close(); after && after(); };
+      const save = () => {
+        if (!time.value) { err.textContent = 'Pick the time you took it.'; time.focus(); return; }
+        if (!on.value || on.value < date || on.value > t0) { err.textContent = date === t0 ? 'Pick today.' : `Pick a day from ${shortDay(date)} to today.`; on.focus(); return; }
+        Md.take(V.state, m, date, { time: time.value, takenDate: on.value, note: note.value }, Date.now()); finish();
+      };
+      const skip = () => { Md.skip(V.state, m, date, { note: note.value }, Date.now()); finish(); };
+      const remove = () => {
+        const removed = Md.unlog(V.state, m, date); saveTracking(); close(); after && after();
+        if (removed) toast(`${m.name} unmarked for ${dayLabel(date)}.`, { label: 'Undo', run: () => { const mm = medById(id); if (mm) { Md.restoreLog(V.state, mm, removed); saveTracking(); route(); } } });
+      };
+      return h('form', { class: 'sheet', onsubmit: (ev) => { ev.preventDefault(); save(); } },
+        h('h3', null, m.name, h('small', null, [m.dose, fullDay(date)].filter(Boolean).join(' · '))),
+        h('div', { class: 'two' }, h('label', { class: 'field' }, 'Time taken', time), h('label', { class: 'field' }, 'Taken on', on)),
+        err,
+        h('label', { class: 'field' }, 'Note', note),
+        h('div', { class: 'btn-row', style: 'margin-top:1rem' }, h('button', { class: 'btn', type: 'submit', style: 'flex:1' }, existing && existing.status === 'taken' ? 'Save' : 'Mark as taken'),
+          h('button', { class: 'btn secondary', type: 'button', onclick: skip }, existing && existing.status === 'skipped' ? 'Keep skipped' : 'Skip this dose')),
+        h('div', { class: 'btn-row', style: 'margin-top:.5rem' }, existing ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Remove this log') : null, h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel')));
+    });
+  }
+
+  // Add a medicine (med is null) or edit one: name, dose, when, a schedule made of phases, and an optional supply.
+  const WEEKDAY_CHIPS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+  function medicineEditorSheet(med, after) {
+    const editing = !!med, t0 = today();
+    const mkPhase = (p) => (p ? { unit: p.unit, every: p.every, days: (p.days || []).slice(), ongoing: !p.length, lenN: p.length ? p.length.n : 6, lenUnit: p.length ? p.length.unit : 'month' }
+      : { unit: 'day', every: 1, days: [], ongoing: true, lenN: 6, lenUnit: 'month' });
+    const phases = editing ? med.phases.map(mkPhase) : [mkPhase(null)];
+    let remindTouched = editing;
+    return openSheet(editing ? 'Edit medicine' : 'New medicine', (close) => {
+      const nameIn = h('input', { type: 'text', maxlength: 60, value: editing ? med.name : '', placeholder: 'For example: Vitamin D3', autocomplete: 'off', 'aria-describedby': 'med-msg' });
+      const doseIn = h('input', { type: 'text', maxlength: 60, value: editing ? med.dose : '', placeholder: 'For example: 1 tablet, 1000 IU', autocomplete: 'off' });
+      const whenIn = h('select', null, Md.WHENS.map((w) => h('option', { value: w.k, selected: (editing ? med.when : 'after_breakfast') === w.k ? true : null }, w.label)));
+      const remindIn = h('input', { type: 'time', value: editing ? med.remindAt : '09:00', 'aria-describedby': 'remind-hint' });
+      const startIn = h('input', { type: 'date', value: editing ? med.startDate : t0 });
+      const perIn = h('input', { type: 'number', min: '0.5', max: '20', step: '0.5', value: editing ? String(med.perDose) : '1', inputmode: 'decimal' });
+      const stockIn = h('input', { type: 'number', min: '0', step: '0.5', value: editing && med.stock !== null ? String(med.stock) : '', placeholder: 'Optional', inputmode: 'decimal' });
+      const noteIn = h('input', { type: 'text', maxlength: 500, value: editing ? med.note : '', placeholder: 'Optional. What is it for?', autocomplete: 'off' });
+      const err = h('div', { class: 'form-msg err', id: 'med-msg', role: 'alert' }, ''), summary = h('p', { class: 'sub summary', 'aria-live': 'polite' }, '');
+      const box = h('div', { class: 'phases' });
+      whenIn.addEventListener('change', () => { if (!remindTouched) remindIn.value = Md.WHENS.find((w) => w.k === whenIn.value).time; });
+      remindIn.addEventListener('input', () => { remindTouched = true; });
+      if (!editing) remindIn.value = Md.WHENS.find((w) => w.k === 'after_breakfast').time;
+
+      const out = (p) => ({ unit: p.unit, every: Number(p.every), days: p.unit === 'week' ? p.days : null, length: p.ongoing ? null : { n: Number(p.lenN), unit: p.lenUnit } });
+      const refreshSummary = () => {
+        const clean = phases.map((p, i) => Md.normalizePhase(out(p), i === phases.length - 1));
+        summary.textContent = clean.every(Boolean) ? Md.describe({ phases: clean }) : 'Check the numbers in the schedule.';
+      };
+      const drawPhases = (focusKey) => {
+        box.replaceChildren(...phases.map((p, i) => {
+          const last = i === phases.length - 1, tag = `Schedule ${i + 1}`;
+          const every = h('input', { type: 'number', min: '1', max: '365', value: String(p.every), inputmode: 'numeric', 'aria-label': `${tag}: repeat every`, 'data-pk': `${i}-every`, oninput: (e) => { p.every = e.target.value; refreshSummary(); } });
+          const unit = h('select', { 'aria-label': `${tag}: day, week or month`, 'data-pk': `${i}-unit`, onchange: (e) => { p.unit = e.target.value; if (p.unit !== 'week') p.days = []; drawPhases(`${i}-unit`); refreshSummary(); } },
+            ['day', 'week', 'month'].map((u) => h('option', { value: u, selected: p.unit === u ? true : null }, Number(p.every) === 1 ? u : u + 's')));
+          const len = h('input', { type: 'number', min: '1', max: '999', value: String(p.lenN), inputmode: 'numeric', 'aria-label': `${tag}: how long it lasts`, 'data-pk': `${i}-lenN`, oninput: (e) => { p.lenN = e.target.value; refreshSummary(); } });
+          const lenUnit = h('select', { 'aria-label': `${tag}: days, weeks or months`, 'data-pk': `${i}-lenUnit`, onchange: (e) => { p.lenUnit = e.target.value; refreshSummary(); } },
+            ['day', 'week', 'month'].map((u) => h('option', { value: u, selected: p.lenUnit === u ? true : null }, u + 's')));
+          const ongoing = last ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.ongoing ? true : null, 'data-pk': `${i}-ongoing`, onchange: (e) => { p.ongoing = e.target.checked; drawPhases(`${i}-ongoing`); refreshSummary(); } }), 'No end date (until I stop)') : null;
+          return h('fieldset', { class: 'phase' },
+            h('legend', null, i === 0 ? 'Schedule' : `Then, schedule ${i + 1}`),
+            h('div', { class: 'phline' }, h('span', null, 'Every'), every, unit),
+            p.unit === 'week' ? h('div', { class: 'chipset', role: 'group', 'aria-label': `${tag}: on these days (optional)` }, WEEKDAY_CHIPS.map(([k, label]) =>
+              h('button', { type: 'button', 'aria-pressed': String(p.days.includes(k)), 'data-pk': `${i}-day${k}`, onclick: () => { p.days = p.days.includes(k) ? p.days.filter((x) => x !== k) : p.days.concat(k); drawPhases(`${i}-day${k}`); refreshSummary(); } }, label))) : null,
+            p.unit === 'week' ? h('small', { class: 'hint-s' }, 'No days chosen: it repeats on the weekday of the start date.') : null,
+            ongoing,
+            p.ongoing && last ? null : h('div', { class: 'phline' }, h('span', null, 'For'), len, lenUnit),
+            phases.length > 1 ? h('button', { class: 'btn ghost sm', type: 'button', 'data-pk': `${i}-remove`, 'aria-label': `Remove ${tag.toLowerCase()}`, onclick: () => { phases.splice(i, 1); drawPhases(phases.length ? `add-phase` : null); refreshSummary(); } }, 'Remove this schedule') : null);
+        }));
+        const add = h('button', { class: 'link-btn', type: 'button', 'data-pk': 'add-phase', onclick: () => { const lastP = phases[phases.length - 1]; if (lastP.ongoing) lastP.ongoing = false; phases.push(Object.assign(mkPhase(null), { unit: 'month', ongoing: true, lenN: 6, lenUnit: 'month' })); drawPhases(`${phases.length - 1}-every`); refreshSummary(); } }, '+ Then another schedule');
+        box.append(h('div', { class: 'link-row' }, add));
+        if (focusKey) { const el = box.querySelector(`[data-pk="${focusKey}"]`); if (el) el.focus(); }
+      };
+      drawPhases(); refreshSummary();
+      const presets = editing ? null : h('div', { class: 'chipset', role: 'group', 'aria-label': 'Quick schedules' }, [['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month']].map(([u, label]) =>
+        h('button', { type: 'button', onclick: () => { phases.splice(0, phases.length, Object.assign(mkPhase(null), { unit: u })); drawPhases(); refreshSummary(); } }, label)));
+
+      const submit = () => {
+        const name = nameIn.value.trim();
+        if (!name) { err.textContent = 'Give the medicine a name.'; nameIn.focus(); return; }
+        if (!Md.validDate(startIn.value)) { err.textContent = 'Pick a start date.'; startIn.focus(); return; }
+        const clean = phases.map((p, i) => Md.normalizePhase(out(p), i === phases.length - 1));
+        const badAt = clean.findIndex((p) => !p);
+        if (badAt >= 0) { err.textContent = `Check the numbers in schedule ${badAt + 1}: repeat every 1 to 365, and how long it lasts.`; const el = box.querySelector(`[data-pk="${badAt}-every"]`); if (el) el.focus(); return; }
+        const when = whenIn.value, remindAt = remindIn.value || Md.WHENS.find((w) => w.k === when).time;
+        const o = { dose: doseIn.value, note: noteIn.value, when, remindAt, phases: clean, perDose: perIn.value, stock: stockIn.value === '' ? null : stockIn.value };
+        if (editing) { if (!Md.updateMedicine(med, Object.assign({ name, startDate: startIn.value }, o))) { err.textContent = 'Check the tablets per dose and tablets left.'; return; } }
+        else { const m = Md.makeMedicine(name, o, startIn.value, Date.now()); if (!m) { err.textContent = 'Check the tablets per dose and tablets left.'; return; } getMeds().push(m); }
+        saveTracking(); close(); after && after();
+      };
+      return h('form', { class: 'sheet', novalidate: true, onsubmit: (ev) => { ev.preventDefault(); submit(); } },
+        h('h3', null, editing ? 'Edit medicine' : 'New medicine'),
+        h('p', { class: 'sub', style: 'margin:.1rem 0 0' }, 'A record of what your doctor prescribed. This app never suggests a dose.'),
+        h('label', { class: 'field', style: 'margin-top:.9rem' }, 'Medicine', nameIn), err,
+        h('label', { class: 'field' }, 'Dose', doseIn),
+        h('label', { class: 'field' }, 'When do you take it?', whenIn),
+        presets,
+        box, summary,
+        h('div', { class: 'two' }, h('label', { class: 'field' }, 'Starts on', startIn), h('label', { class: 'field' }, 'Calendar reminder at', remindIn)),
+        h('small', { class: 'hint-s', id: 'remind-hint' }, 'Used only for the calendar file (More, Medicines). It also orders the day.'),
+        h('div', { class: 'two' }, h('label', { class: 'field' }, 'Tablets per dose', perIn), h('label', { class: 'field' }, 'Tablets left', stockIn)),
+        h('label', { class: 'field' }, 'Note', noteIn),
+        h('div', { class: 'btn-row', style: 'margin-top:1rem' }, h('button', { class: 'btn', type: 'submit', style: 'flex:1' }, editing ? 'Save' : 'Add medicine'), h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel'),
+          editing ? h('button', { class: 'btn danger', type: 'button', onclick: () => { deleteMedicine(med, () => { close(); if (after) after(); }); } }, 'Delete') : null));
+    });
+  }
+
+  function deleteMedicine(m, after) {
+    const n = getMedLogs().filter((l) => l.medicineId === m.id).length;
+    if (!confirm(`Delete "${m.name}"${n ? ` and its ${plural(n, 'dose log')}` : ''}? You can undo right after.`)) return false;
+    const snap = Md.deleteMedicine(V.state, m.id); saveTracking(); after && after();
+    toast(`${m.name} deleted.`, { label: 'Undo', run: () => { Md.restoreMedicine(V.state, snap); saveTracking(); route(); } });
+    return true;
+  }
+
+  function refillSheet(m, after) {
+    const amount = h('input', { type: 'number', min: '0.5', step: '0.5', inputmode: 'decimal', value: '', placeholder: 'For example: 30', 'aria-describedby': 'refill-msg' });
+    const err = h('div', { class: 'form-msg err', id: 'refill-msg', role: 'alert' }, '');
+    return openSheet(`Refill ${m.name}`, (close) => h('form', { class: 'sheet', novalidate: true, onsubmit: (ev) => {
+      ev.preventDefault();
+      if (!Md.refill(m, amount.value)) { err.textContent = 'Enter how many tablets you added.'; amount.focus(); return; }
+      saveTracking(); close(); toast(`${tablets(m.stock)} now.`); after && after();
+    } },
+    h('h3', null, `Refill ${m.name}`, h('small', null, m.stock === null ? 'Starts counting your tablets' : `${tablets(m.stock)} left now`)),
+    h('label', { class: 'field' }, 'How many tablets did you add?', amount), err,
+    h('div', { class: 'btn-row', style: 'margin-top:1rem' }, h('button', { class: 'btn', type: 'submit', style: 'flex:1' }, 'Add to supply'), h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel'))));
+  }
+
+  // The upcoming doses as a calendar file. The phone's calendar does the reminding, even when this app is closed.
+  function exportReminders(m) {
+    const r = Md.ics(m, getMedLogs(), today(), Date.now());
+    if (!r.events) { toast('There are no upcoming doses to add.'); return; }
+    download(`${slugify(m.name) || 'medicine'}-reminders.ics`, 'text/calendar', r.text);
+    toast(`Saved ${plural(r.events, 'reminder')} for ${m.name}. Open the file to add them to your calendar.`);
+  }
+
+  function redrawMedicines(...keys) { const y = window.scrollY; quiet = true; medicinesView(); quiet = false; window.scrollTo(0, y); if (keys.length) focusByKey(...keys); }
+  function medicinesView() {
+    shell({ top: [backBtn('#/more', 'Back to More'), h('div', { class: 'title' }, 'Medicines')], tab: 'more' });
+    const t0 = today(), all = getMeds(), logs = getMedLogs(), live = Md.activeMedicines(all);
+    const active = live.filter((m) => !Md.finished(m, t0)), finished = live.filter((m) => Md.finished(m, t0)), archived = Md.archivedMedicines(all);
+    const iconBtn = (icon, label, key, fn) => h('button', { class: 'icon-btn', type: 'button', 'aria-label': label, 'data-focus-key': key, onclick: fn }, svg(icon));
+    const item = (m) => {
+      const sp = Md.supply(m, logs, t0), isDone = Md.finished(m, t0);
+      return h('li', { class: 'mrow stack' },
+        h('div', { class: 'txt' }, h('b', null, m.name, m.dose ? h('span', { class: 'dose' }, ` ${m.dose}`) : null), h('small', null, `${Md.describe(m)}. ${Md.whenLabel(m)}.`), h('small', null, progressLine(m, t0)),
+          sp ? h('small', { class: sp.low || sp.out ? 'low' : '' }, supplyText(sp)) : null, m.note ? h('small', null, m.note) : null),
+        h('div', { class: 'acts' }, iconBtn('edit', `Edit ${m.name}`, `med-edit-${m.id}`, () => medicineEditorSheet(m, () => redrawMedicines(`med-edit-${m.id}`)))),
+        h('div', { class: 'macts' },
+          h('button', { class: 'btn sm secondary', type: 'button', 'aria-label': `Refill ${m.name}`, 'data-focus-key': `med-refill-${m.id}`, onclick: () => refillSheet(m, () => redrawMedicines(`med-refill-${m.id}`)) }, 'Refill'),
+          isDone ? null : h('button', { class: 'btn sm secondary', type: 'button', 'aria-label': `Save calendar reminders for ${m.name}`, onclick: () => exportReminders(m) }, 'Calendar reminders'),
+          h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `Archive ${m.name}`, 'data-focus-key': `med-arch-${m.id}`, onclick: () => { Md.archive(m, Date.now()); saveTracking(); redrawMedicines('add-medicine'); toast(`${m.name} archived.`, { label: 'Undo', run: () => { m.archivedAt = null; saveTracking(); route(); } }); } }, 'Archive')));
+    };
+    view(
+      h('div', { class: 'eyebrow', style: 'margin-top:.5rem' }, 'More'), h('h1', { class: 'page-title' }, 'Medicines'),
+      h('p', { class: 'lead' }, 'Add what your doctor prescribed, tick each dose when you take it, and keep an eye on your tablets. This is a record, not medical advice: the app never suggests a dose or checks a drug.'),
+      h('div', { class: 'section' }, h('h2', null, 'Active'), h('span', { class: 'count-chip' }, active.length || '')),
+      active.length ? h('ul', { class: 'tasks' }, active.map(item)) : h('p', { class: 'empty-line' }, 'No medicines yet.'),
+      h('div', { class: 'link-row' }, h('button', { class: 'link-btn', type: 'button', 'data-focus-key': 'add-medicine', onclick: () => medicineEditorSheet(null, () => redrawMedicines('add-medicine')) }, '+ Add medicine')),
+      finished.length ? [h('div', { class: 'section' }, h('h2', null, 'Course finished'), h('span', { class: 'count-chip' }, finished.length)), h('ul', { class: 'tasks' }, finished.map(item))] : null,
+      archived.length ? [h('div', { class: 'section' }, h('h2', null, 'Archived'), h('span', { class: 'count-chip' }, archived.length)),
+        h('ul', { class: 'tasks' }, archived.map((m) => h('li', { class: 'mrow' },
+          h('div', { class: 'txt' }, h('b', null, m.name), h('small', null, `${plural(logs.filter((l) => l.medicineId === m.id).length, 'dose log')} kept`)),
+          h('div', { class: 'acts' },
+            h('button', { class: 'btn sm secondary', type: 'button', 'aria-label': `Unarchive ${m.name}`, onclick: () => { Md.unarchive(m); saveTracking(); redrawMedicines('add-medicine'); } }, 'Unarchive'),
+            iconBtn('trash', `Delete ${m.name}`, `med-del-${m.id}`, () => deleteMedicine(m, () => redrawMedicines('add-medicine')))))))] : null,
+      h('div', { class: 'note', style: 'margin-top:1.25rem' }, h('strong', null, 'Reminders'),
+        h('p', { style: 'margin:.3rem 0 0' }, 'A web app cannot reliably alert you when it is closed, so use Calendar reminders: it saves your upcoming doses (up to a year) as a calendar file with an alert at the time you chose. Your phone\'s calendar then does the reminding. The file is not encrypted and lists your medicines, so keep it private.')));
+  }
+
+  // ====================== REVIEW: MEDICINES ======================
+  const reviewMed = { id: null, ym: null };
+  const MED_ICON = { taken: 'check', skipped: 'minus', missed: 'close', due: 'dot', scheduled: 'dot' };
+  function redrawReviewMeds(...focusKeys) { const y = window.scrollY; quiet = true; reviewMedicinesPanel(); quiet = false; window.scrollTo(0, y); if (focusKeys.length) focusByKey(...focusKeys); }
+  function reviewMedicinesPanel() {
+    shell({ top: [h('span', { class: 'wordmark' }, h('i', null, svg('check')), 'Second Brain')], tab: 'review' });
+    const t0 = today(), all = getMeds(), meds = Md.activeMedicines(all).concat(Md.archivedMedicines(all)), logs = getMedLogs();
+    if (!meds.length) {
+      view(...reviewHead('medicines'), h('div', { class: 'empty' }, svg('review'), h('h3', null, 'No medicines yet'),
+        h('p', null, 'Add a medicine to see the doses you took, skipped and missed, and a calendar where you can fix any day.'), h('a', { class: 'btn', style: 'margin-top:1rem', href: '#/medicines' }, 'Add a medicine')));
+      return;
+    }
+    const m = meds.find((x) => x.id === reviewMed.id) || meds[0];
+    if (reviewMed.id !== m.id) { reviewMed.id = m.id; reviewMed.ym = null; }
+    const mine = logs.filter((l) => l.medicineId === m.id), start = [m.startDate].concat(mine.map((l) => l.date)).sort()[0];
+    const firstYm = Tr.ymOf(start), nowYm = Tr.ymOf(t0);
+    let ym = reviewMed.ym || nowYm;
+    if (Tr.cmpMonths(ym, firstYm) < 0) ym = firstYm; if (Tr.cmpMonths(ym, nowYm) > 0) ym = nowYm;
+    reviewMed.ym = ym;
+    const st = Md.stats(m, logs, t0), stat = (n, l) => h('div', { class: 'stat' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
+    const monthEnd = `${ym.y}-${pad(ym.m + 1)}-${pad(new Date(ym.y, ym.m + 1, 0).getDate())}`;
+    const map = Md.statusMap(m, logs, t0, monthEnd), cells = Tr.monthCells(ym, t0, start);
+    const word = (s, l) => (s === 'taken' ? `taken${l && l.time ? ' at ' + clock(l.time) : ''}` : s === 'skipped' ? 'skipped' : s === 'missed' ? 'missed' : s === 'due' ? 'still to take' : s === 'scheduled' ? 'planned' : 'no dose planned');
+    const cell = (c) => {
+      if (c.kind === 'pad' || c.kind === 'before') return h('div', { class: 'd x', 'aria-hidden': 'true' });
+      const s = map.get(c.date), l = Md.findLog(logs, m.id, c.date);
+      if (c.kind === 'future' || !s) return h('div', { class: 'd' + (c.kind === 'future' ? ' future' : ' none'), role: 'img', 'aria-label': `${cellDay(c.date)}: ${word(s, l)}` }, s === 'scheduled' ? [ic('dot'), h('span', null, String(c.day))] : String(c.day));
+      return h('button', { type: 'button', class: `d ${s}` + (c.kind === 'today' ? ' today' : ''), 'aria-label': `${cellDay(c.date)}: ${word(s, l)}. Tap to change`, 'aria-current': c.kind === 'today' ? 'date' : null,
+        'data-focus-key': `mcal-${c.date}`, onclick: () => doseSheet(m, c.date, () => redrawReviewMeds(`mcal-${c.date}`)) }, [ic(MED_ICON[s]), h('span', null, String(c.day))]);
+    };
+    const move = (n) => { reviewMed.ym = Tr.addMonths(ym, n); redrawReviewMeds(n < 0 ? 'mcal-prev' : 'mcal-next', n < 0 ? 'mcal-next' : 'mcal-prev'); };
+    const prevOff = Tr.cmpMonths(ym, firstYm) <= 0, nextOff = Tr.cmpMonths(ym, nowYm) >= 0;
+    const navBtn = (icon, label, key, off, fn) => h('button', { class: 'icon-btn', type: 'button', 'aria-label': label, 'data-focus-key': key, disabled: off ? true : null, onclick: fn }, svg(icon));
+    const inMonth = cells.filter((c) => c.date && map.has(c.date));
+    const upcoming = Md.doses(m, Tk.addDays(t0, 800), 400).filter((d) => d.date > t0).slice(0, 4), sp = Md.supply(m, logs, t0);
+    view(
+      ...reviewHead('medicines'),
+      h('div', { class: 'pick', role: 'group', 'aria-label': 'Medicine' }, meds.map((x) => h('button', { type: 'button', 'aria-pressed': String(x.id === m.id), onclick: () => { reviewMed.id = x.id; reviewMed.ym = null; redrawReviewMeds(); } }, x.name + (x.archivedAt ? ' (archived)' : '')))),
+      h('p', { class: 'sub', style: 'margin-top:.8rem' }, `${Md.describe(m)}. ${progressLine(m, t0)}.`),
+      h('div', { class: 'stats', style: 'margin-top:.6rem' }, [
+        st.resolved ? stat(`${st.taken} of ${st.resolved}`, 'Doses taken') : stat('–', 'Doses taken (none due yet)'), stat(String(st.skipped), 'Skipped'), stat(String(st.missed), 'Missed'), stat(String(st.late), 'Taken late')]),
+      sp ? h('p', { class: 'sub', style: 'margin-top:.7rem' }, supplyText(sp) + '.') : null,
+      h('div', { class: 'section' }, h('h2', null, monthTitle(ym)),
+        h('div', { class: 'nav' }, navBtn('back', `Previous month, ${monthTitle(Tr.addMonths(ym, -1))}`, 'mcal-prev', prevOff, () => move(-1)), navBtn('chevron', `Next month, ${monthTitle(Tr.addMonths(ym, 1))}`, 'mcal-next', nextOff, () => move(1)))),
+      h('div', { class: 'key' }, [['check', 'taken'], ['minus', 'skipped'], ['close', 'missed'], ['dot', 'still to take or planned']].map(([i, l]) => h('span', null, ic(i), l))),
+      h('div', { class: 'cal', role: 'group', 'aria-label': `${m.name}, ${monthTitle(ym)}` }, ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => h('div', { class: 'h', 'aria-hidden': 'true' }, d)), cells.map(cell)),
+      h('table', { class: 'sr-only' }, h('caption', null, inMonth.length ? `${m.name}: doses in ${monthTitle(ym)}` : `${m.name}: no doses in ${monthTitle(ym)}`),
+        inMonth.length ? [h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', null, 'Status'), h('th', null, 'Note'))),
+          h('tbody', null, inMonth.map((c) => { const l = Md.findLog(logs, m.id, c.date); return h('tr', null, h('td', null, cellDay(c.date)), h('td', null, word(map.get(c.date), l)), h('td', null, l ? l.note : '')); }))] : null),
+      upcoming.length ? [h('div', { class: 'section' }, h('h2', null, 'Up next')),
+        h('ul', { class: 'plain' }, upcoming.map((d, i) => h('li', null, h('b', null, shortDay(d.date)), (i === 0 || d.phase !== upcoming[i - 1].phase) && d.phase > 0 && d.n === 1 ? h('small', null, ' · starts ' + Md.describePhase(m.phases[d.phase])) : null)))] : null,
+      h('p', { class: 'foot' }, 'Plain counts of what you logged, not advice. ', h('a', { href: '#/about/tracker' }, 'Where these numbers come from')));
+  }
+
   // --- review ---
   let reviewMore = 1; // pages of 30 days shown
   // Review has three panels behind a switch. The one last used is remembered for the session, and the Review tab opens it.
   let reviewPanel = 'tasks';
-  const REVIEW_PANELS = [['tasks', 'Tasks'], ['habits', 'Habits'], ['diet', 'Diet']];
+  const REVIEW_PANELS = [['tasks', 'Tasks'], ['habits', 'Habits'], ['diet', 'Diet'], ['medicines', 'Medicines']];
   const panelHref = (k) => (k === 'tasks' ? '#/review' : `#/review/${k}`);
   function reviewHead(panel) {
     reviewPanel = panel;
@@ -955,20 +1262,22 @@
   // --- more ---
   function moreView() {
     shell({ top: title('More'), tab: 'more' });
-    const all = getEntries(), tk = getTasks(), ex = Tr.exportFiles(V.state);
-    const hasExport = all.length || tk.length || ex.files.length, hasBackup = hasExport || getHabits().length || getMeals().length;
+    const all = getEntries(), tk = getTasks(), ex = Tr.exportFiles(V.state), mx = Md.exportFiles(V.state);
+    const hasExport = all.length || tk.length || ex.files.length || mx.files.length, hasBackup = hasExport || getHabits().length || getMeals().length || getMeds().length;
     const row = (icon, head, text, attrs) => h(attrs.href ? 'a' : 'button', Object.assign({ class: 'row-item' }, attrs),
       h('div', { class: 'ico' }, svg(icon)), h('div', { class: 'txt' }, h('strong', null, head), h('span', null, text)), svg('chevron'));
     view(
       h('div', { class: 'eyebrow', style: 'margin-top:.5rem' }, 'Settings'), h('h1', { class: 'page-title' }, 'More'),
+      h('div', { class: 'section' }, h('h2', null, 'Track')),
+      h('div', { class: 'rows' }, row('pill', 'Medicines', Md.activeMedicines(getMeds()).length ? `${plural(Md.activeMedicines(getMeds()).length, 'medicine')}: add, refill, calendar reminders` : 'Prescriptions, doses and supply', { href: '#/medicines' })),
       h('div', { class: 'section' }, h('h2', null, 'About')),
       h('div', { class: 'rows' }, row('info', 'Why these questions', 'Where each question comes from, and its limits', { href: '#/about' })),
       h('div', { class: 'section' }, h('h2', null, 'Your data')),
       h('div', { class: 'rows' },
-        row('download', 'Export all as .zip', hasExport ? `${plural(all.length, 'note')} in entries/, daily to-dos in todos/${ex.habitDays ? ', habits in habits/' : ''}${ex.mealDays ? ', meals in meals/' : ''}` : 'Nothing to export yet', { onclick: () => exportAll(), disabled: hasExport ? null : true }),
+        row('download', 'Export all as .zip', hasExport ? `${plural(all.length, 'note')} in entries/, daily to-dos in todos/${ex.habitDays ? ', habits in habits/' : ''}${ex.mealDays ? ', meals in meals/' : ''}${mx.days ? ', medicines in medicines/' : ''}` : 'Nothing to export yet', { onclick: () => exportAll(), disabled: hasExport ? null : true }),
         row('download', 'Backup (.json)', V.currentMode() === 'pass' ? 'Encrypted with your passphrase' : 'Optionally protected by its own passphrase', { onclick: backup, disabled: hasBackup ? null : true }),
         h('label', { class: 'row-item', style: 'position:relative' },
-          h('div', { class: 'ico' }, svg('upload')), h('div', { class: 'txt' }, h('strong', null, 'Restore a backup'), h('span', null, 'Adds notes, to-dos, habits and meals from a .json backup')),
+          h('div', { class: 'ico' }, svg('upload')), h('div', { class: 'txt' }, h('strong', null, 'Restore a backup'), h('span', null, 'Adds notes, to-dos, habits, meals and medicines from a .json backup')),
           h('input', { type: 'file', accept: 'application/json,.json', onchange: restore, style: 'position:absolute;inset:0;opacity:0;cursor:pointer', 'aria-label': 'Restore a backup file' }))),
       h('p', { class: 'sub', style: 'margin-top:.6rem' }, 'The .zip and .md exports are plain readable files, because they are meant for your second-brain repo. Treat them accordingly. Clearing browser data deletes your entries, so back up now and then.'),
       h('div', { class: 'section' }, h('h2', null, 'Security')),
@@ -999,17 +1308,18 @@
   }
 
   function exportAll() {
-    const list = getEntries(), tk = getTasks(), tr = Tr.exportFiles(V.state);
-    if (!list.length && !tk.length && !tr.files.length) return;
+    const list = getEntries(), tk = getTasks(), tr = Tr.exportFiles(V.state), mx = Md.exportFiles(V.state);
+    if (!list.length && !tk.length && !tr.files.length && !mx.files.length) return;
     const files = list.map((e) => ({ name: entryPath(e, list), content: entryToMarkdown(e) }));
     let days = 0;
     if (tk.length) Tk.days(Tk.firstDay(tk), today()).forEach((d) => { const md = Tk.dayMarkdown(tk, d); if (md) { files.push({ name: `todos/${d.slice(0, 4)}/${d.slice(5, 7)}/${d}.md`, content: md + '\n' }); days++; } });
     tr.files.forEach((f) => files.push(f));                       // habits/ and meals/, one file per day that has anything
+    mx.files.forEach((f) => files.push(f));                       // medicines/, one file per day with a dose log
     download(`second-brain-${today()}.zip`, 'application/zip', makeZip(files));
     markExported(list.map((e) => e.id));
     // Without habits or meals the message is the same as before.
-    if (!tr.files.length) { toast(`Exported ${plural(list.length, 'note')} and ${plural(days, 'day')} of to-dos.`); return; }
-    const parts = [list.length ? plural(list.length, 'note') : null, days ? `${plural(days, 'day')} of to-dos` : null, tr.habitDays ? `${plural(tr.habitDays, 'day')} of habits` : null, tr.mealDays ? `${plural(tr.mealDays, 'day')} of meals` : null].filter(Boolean);
+    if (!tr.files.length && !mx.files.length) { toast(`Exported ${plural(list.length, 'note')} and ${plural(days, 'day')} of to-dos.`); return; }
+    const parts = [list.length ? plural(list.length, 'note') : null, days ? `${plural(days, 'day')} of to-dos` : null, tr.habitDays ? `${plural(tr.habitDays, 'day')} of habits` : null, tr.mealDays ? `${plural(tr.mealDays, 'day')} of meals` : null, mx.days ? `${plural(mx.days, 'day')} of medicines` : null].filter(Boolean);
     toast(`Exported ${joinList(parts)}.`);
   }
   async function backup() {
@@ -1025,12 +1335,12 @@
     const tk = getTasks(), tids = new Set(tk.map((t) => t.id));
     const addT = (data.tasks || []).map(Tk.normalize).filter((t) => t && !tids.has(t.id));
     addT.forEach((t) => tk.push(t)); saveTasks();
-    const tracked = Tr.mergeTracking(V.state, data); saveTracking();
-    return { notes: add.length, tasks: addT.length, habits: tracked.habits, logs: tracked.logs, meals: tracked.meals };
+    const tracked = Tr.mergeTracking(V.state, data), meds = Md.mergeMedicines(V.state, data); saveTracking();
+    return { notes: add.length, tasks: addT.length, habits: tracked.habits, logs: tracked.logs, meals: tracked.meals, medicines: meds.medicines, medLogs: meds.medLogs };
   }
   const joinList = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
   const restoredMessage = (n) => {
-    const parts = [[n.notes, 'note'], [n.tasks, 'task'], [n.habits, 'habit'], [n.logs, 'check-in'], [n.meals, 'meal']].filter(([c]) => c > 0).map(([c, w]) => plural(c, w));
+    const parts = [[n.notes, 'note'], [n.tasks, 'task'], [n.habits, 'habit'], [n.logs, 'check-in'], [n.meals, 'meal'], [n.medicines, 'medicine'], [n.medLogs, 'dose log']].filter(([c]) => c > 0).map(([c, w]) => plural(c, w));
     return parts.length ? `Restored ${joinList(parts)}.` : 'Nothing new to restore.';
   };
   async function restore(ev) {
@@ -1235,9 +1545,10 @@
       case 'edit': return editView(arg);
       case 'entry': return entryView(arg);
       case 'notes': case 'entries': return notesView();
-      case 'review': return arg === 'habits' ? reviewHabitsPanel() : arg === 'diet' ? (arg2 ? dietDayView(arg2) : reviewDietPanel()) : arg ? dayDetailView(arg) : reviewTab();
+      case 'review': return arg === 'habits' ? reviewHabitsPanel() : arg === 'medicines' ? reviewMedicinesPanel() : arg === 'diet' ? (arg2 ? dietDayView(arg2) : reviewDietPanel()) : arg ? dayDetailView(arg) : reviewTab();
       case 'close': return closeView();
       case 'habits': return habitsView();
+      case 'medicines': return medicinesView();
       case 'more': return moreView();
       case 'passphrase': return changePassView();
       case 'about': return aboutView(arg);

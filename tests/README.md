@@ -40,6 +40,10 @@ Rules are from [`docs/habits-and-meals/PLAN.md`](../docs/habits-and-meals/PLAN.m
 | Habits can be reordered, archived, deleted, restored | "reorderHabit", "archive ...", "delete ..." | `habits` |
 | Past days can be logged or fixed | "month calendar ...", "dayNotes ...", "mealDays ..." | `review-habits`, `review-diet` |
 | Carry-over of to-dos | `tasks.test.js` | `todos-notes` |
+| Medicine schedules in phases, months clamped, weekdays | "the example ...", "every month keeps the day ...", "every two weeks, and chosen weekdays" in `medicines.test.js` | `medicines` |
+| Missed doses wait until the next dose (14 days at most), never carry over | "a missed weekly dose stays due ...", "history ..." | `medicines` |
+| Taking, skipping and undo move the supply exactly | "take", "skip", "unlog", "supply ..." | `medicines` |
+| Medicine export and calendar file | "medicines file ...", "ics ..." | `medicines`, `markdown.test.js` |
 | Every control has a name; keyboard-only flows; sources page | | `a11y` |
 | Update keeps data, new install is empty, offline | | `rollout` |
 | A year of data stays fast | | `perf-year` |

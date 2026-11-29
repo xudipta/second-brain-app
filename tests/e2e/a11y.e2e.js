@@ -19,6 +19,8 @@ module.exports = { name: 'Accessibility: names on every control, keyboard-only f
       T.setMeal(s.meals, T.makeMeal({ date: d, slot: 'lunch', levels: { veg: 2, carbs: 2, protein: 1 } }, 1));
     }
     T.setMeal(s.meals, T.makeMeal({ date: '2026-11-09', slot: 'snack', skipped: true }, 1));
+    const M = Medicines, d3 = M.makeMedicine('Vitamin D3', { dose: '1 tablet', when: 'after_lunch', stock: 12, phases: [{ unit: 'week', every: 1, days: null, length: { n: 26, unit: 'week' } }, { unit: 'month', every: 1, days: null, length: { n: 6, unit: 'month' } }] }, '2026-10-26', 1);
+    d3.id = 'd3'; s.medicines.push(d3); M.take(s, d3, '2026-11-02', { time: '14:00' }, 1);
     Vault.touch(0);
   });
   await p.reload(); await p.waitForSelector('.page-title');
@@ -47,6 +49,17 @@ module.exports = { name: 'Accessibility: names on every control, keyboard-only f
   await audit('Review, Diet', '#/review/diet');
   await audit('Diet, one day', '#/review/diet/2026-11-05');
   await audit('More', '#/more');
+  await audit('Medicines', '#/medicines');
+  await audit('Review, Medicines', '#/review/medicines');
+  await p.goto(U + '#/medicines'); await p.waitForSelector('.mrow'); await p.click('text=+ Add medicine'); await p.waitForSelector('.modal');
+  await audit('New medicine sheet');
+  await p.click('.modal button:has-text("Every week")'); await p.click('.modal [data-pk="add-phase"]');
+  await audit('New medicine sheet with two schedules and weekdays');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+  await p.goto(U + '#/'); await p.waitForSelector('.medrow'); await p.locator('.medrow .when-chip, .medrow .cb').first().click(); await p.waitForTimeout(200);
+  if (await p.locator('.modal').count()) await p.keyboard.press('Escape');
+  await p.goto(U + '#/review/medicines'); await p.waitForSelector('.cal'); await p.locator('.cal button.d').first().click(); await p.waitForSelector('.modal');
+  await audit('Dose sheet'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   await audit('About, tracker sources', '#/about/tracker');
   ok(await p.locator('#src-tracker').count() === 1 && /own choices/i.test(await p.locator('#src-tracker').innerText()) && /never miss twice/i.test(await p.locator('#src-tracker').innerText()), 'the About page has the Habits and meals sources and marks the app\'s own choices');
   await p.goto(U + '#/review/habits'); await p.waitForSelector('.cal');
@@ -86,6 +99,14 @@ module.exports = { name: 'Accessibility: names on every control, keyboard-only f
   ok(await g.count() === 1, 'the Gym check is a labelled control exposing its state');
   const was = await gymLogged(); await g.focus(); await p.keyboard.press('Space'); await p.waitForTimeout(250);
   ok(was !== await gymLogged(), `Space on the Gym check logs or undoes it (${was} -> ${await gymLogged()})`);
+
+  // medicine: Tab reaches the dose checkbox of a due medicine, Space logs it
+  await p.evaluate(() => { Vault.state.medLogs.length = 0; Vault.state.medicines[0].stock = 12; Vault.touch(0); }); await p.goto(U + '#/'); await p.reload(); await p.waitForSelector('.medrow');
+  ok(await p.locator('.medrow .cb').getAttribute('aria-checked') === 'false', 'a due medicine starts unchecked');
+  ok(await tabTo(() => /^Mark taken: Vitamin D3/.test(document.activeElement.getAttribute('aria-label') || '')), 'Tab reaches the medicine checkbox, named with the medicine and dose');
+  await p.keyboard.press('Space'); await p.waitForTimeout(250);
+  ok(await p.evaluate(() => Vault.state.medLogs.length) === 1 && await p.locator('.medrow .cb').getAttribute('aria-checked') === 'true', 'Space logs the dose and the state is exposed');
+  ok((await p.evaluate(() => document.activeElement.getAttribute('aria-label') || '')).startsWith('Mark not taken'), 'focus stays on the checkbox after it redraws');
 
   // Review switch: arrow-free, plain buttons reachable by Tab and activated with Enter
   await p.goto(U + '#/review'); await p.waitForSelector('.page-title');
